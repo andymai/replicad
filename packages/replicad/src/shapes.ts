@@ -404,7 +404,15 @@ export class Shape<Type extends TopoDS_Shape> extends WrappingObj<Type> {
    *
    * @category Shape Export
    */
-  mesh({ tolerance = 1e-3, angularTolerance = 0.1 } = {}): ShapeMesh {
+  mesh({
+    tolerance = 1e-3,
+    angularTolerance = 0.1,
+    skipNormals = false,
+  }: {
+    tolerance?: number;
+    angularTolerance?: number;
+    skipNormals?: boolean;
+  } = {}): ShapeMesh {
     this._mesh({ tolerance, angularTolerance });
     let triangles: number[] = [];
     let vertices: number[] = [];
@@ -412,7 +420,7 @@ export class Shape<Type extends TopoDS_Shape> extends WrappingObj<Type> {
     const faceGroups: { start: number; count: number; faceId: number }[] = [];
 
     for (const face of this.faces) {
-      const tri = face.triangulation(vertices.length / 3);
+      const tri = face.triangulation(vertices.length / 3, skipNormals);
 
       if (!tri) continue;
       const { trianglesIndexes, vertices: faceVertices, verticesNormals } = tri;
@@ -968,7 +976,7 @@ export class Face extends Shape<TopoDS_Face> {
   /*
    * @ignore
    */
-  triangulation(index0 = 0): FaceTriangulation | null {
+  triangulation(index0 = 0, skipNormals = false): FaceTriangulation | null {
     const r = GCWithScope();
 
     const aLocation = r(new this.oc.TopLoc_Location_1());
@@ -998,20 +1006,22 @@ export class Face extends Shape<TopoDS_Face> {
       triangulatedFace.vertices[(i - 1) * 3 + 2] = p.Z();
     }
 
-    const normalsArray = r(new this.oc.TColgp_Array1OfDir_2(1, nbNodes));
-    const pc = r(new this.oc.Poly_Connect_2(triangulation));
-    this.oc.StdPrs_ToolTriangulatedShape.Normal(this.wrapped, pc, normalsArray);
-    triangulatedFace.verticesNormals = new Array(normalsArray.Length() * 3);
-    for (let i = normalsArray.Lower(); i <= normalsArray.Upper(); i++) {
-      const d = r(r(normalsArray.Value(i)).Transformed(transformation));
-      triangulatedFace.verticesNormals[(i - 1) * 3 + 0] = d.X();
-      triangulatedFace.verticesNormals[(i - 1) * 3 + 1] = d.Y();
-      triangulatedFace.verticesNormals[(i - 1) * 3 + 2] = d.Z();
+    if (!skipNormals) {
+      const normalsArray = r(new this.oc.TColgp_Array1OfDir_2(1, nbNodes));
+      const pc = r(new this.oc.Poly_Connect_2(triangulation));
+      this.oc.StdPrs_ToolTriangulatedShape.Normal(
+        this.wrapped,
+        pc,
+        normalsArray
+      );
+      triangulatedFace.verticesNormals = new Array(normalsArray.Length() * 3);
+      for (let i = normalsArray.Lower(); i <= normalsArray.Upper(); i++) {
+        const d = r(r(normalsArray.Value(i)).Transformed(transformation));
+        triangulatedFace.verticesNormals[(i - 1) * 3 + 0] = d.X();
+        triangulatedFace.verticesNormals[(i - 1) * 3 + 1] = d.Y();
+        triangulatedFace.verticesNormals[(i - 1) * 3 + 2] = d.Z();
+      }
     }
-
-    // set uvcoords buffers to NULL
-    // necessary for JoinPrimitive to be performed
-    // triangulatedFace.tex_coord = null;
 
     // write triangle buffer
     const orient = this.orientation;
@@ -1028,7 +1038,6 @@ export class Face extends Shape<TopoDS_Face> {
         n1 = n2;
         n2 = tmp;
       }
-      // if(TriangleIsValid(nodes.Value(1), nodes.Value(n2), nodes.Value(n3))) {
       triangulatedFace.trianglesIndexes[validFaceTriCount * 3 + 0] =
         n1 - 1 + index0;
       triangulatedFace.trianglesIndexes[validFaceTriCount * 3 + 1] =
@@ -1036,7 +1045,6 @@ export class Face extends Shape<TopoDS_Face> {
       triangulatedFace.trianglesIndexes[validFaceTriCount * 3 + 2] =
         n3 - 1 + index0;
       validFaceTriCount++;
-      // }
     }
     return triangulatedFace;
   }
@@ -1052,7 +1060,11 @@ export class _3DShape<Type extends TopoDS_Shape> extends Shape<Type> {
     other: Shape3D,
     {
       optimisation = "none",
-    }: { optimisation?: "none" | "commonFace" | "sameFace" } = {}
+      simplify = true,
+    }: {
+      optimisation?: "none" | "commonFace" | "sameFace";
+      simplify?: boolean;
+    } = {}
   ): Shape3D {
     const r = GCWithScope();
     const progress = r(new this.oc.Message_ProgressRange_1());
@@ -1067,7 +1079,9 @@ export class _3DShape<Type extends TopoDS_Shape> extends Shape<Type> {
     }
 
     newBody.Build(progress);
-    newBody.SimplifyResult(true, true, 1e-3);
+    if (simplify) {
+      newBody.SimplifyResult(true, true, 1e-3);
+    }
     const newShape = cast(newBody.Shape());
     if (!isShape3D(newShape)) throw new Error("Could not fuse as a 3d shape");
 
@@ -1083,7 +1097,11 @@ export class _3DShape<Type extends TopoDS_Shape> extends Shape<Type> {
     tool: Shape3D,
     {
       optimisation = "none",
-    }: { optimisation?: "none" | "commonFace" | "sameFace" } = {}
+      simplify = true,
+    }: {
+      optimisation?: "none" | "commonFace" | "sameFace";
+      simplify?: boolean;
+    } = {}
   ): Shape3D {
     const r = GCWithScope();
     const progress = r(new this.oc.Message_ProgressRange_1());
@@ -1097,7 +1115,9 @@ export class _3DShape<Type extends TopoDS_Shape> extends Shape<Type> {
       cutter.SetGlue(this.oc.BOPAlgo_GlueEnum.BOPAlgo_GlueFull as any);
     }
     cutter.Build(progress);
-    cutter.SimplifyResult(true, true, 1e-3);
+    if (simplify) {
+      cutter.SimplifyResult(true, true, 1e-3);
+    }
 
     const newShape = cast(cutter.Shape());
     if (!isShape3D(newShape)) throw new Error("Could not cut as a 3d shape");
@@ -1109,14 +1129,19 @@ export class _3DShape<Type extends TopoDS_Shape> extends Shape<Type> {
    *
    * @category Shape Modifications
    */
-  intersect(tool: AnyShape): AnyShape {
+  intersect(
+    tool: AnyShape,
+    { simplify = true }: { simplify?: boolean } = {}
+  ): AnyShape {
     const r = GCWithScope();
     const progress = r(new this.oc.Message_ProgressRange_1());
     const intersector = r(
       new this.oc.BRepAlgoAPI_Common_3(this.wrapped, tool.wrapped, progress)
     );
     intersector.Build(progress);
-    intersector.SimplifyResult(true, true, 1e-3);
+    if (simplify) {
+      intersector.SimplifyResult(true, true, 1e-3);
+    }
 
     const newShape = cast(intersector.Shape());
     if (!isShape3D(newShape))
@@ -1372,6 +1397,116 @@ export class CompSolid extends _3DShape<TopoDS_CompSolid> {}
 export class Compound extends _3DShape<TopoDS_Compound> {}
 
 export type Shape3D = Shell | Solid | CompSolid | Compound;
+
+export type BooleanOperationOptions = {
+  optimisation?: "none" | "commonFace" | "sameFace";
+  simplify?: boolean;
+};
+
+function buildCompound(shapes: Shape3D[]): TopoDS_Compound {
+  const oc = getOC();
+  const builder = new oc.TopoDS_Builder();
+  const compound = new oc.TopoDS_Compound();
+  builder.MakeCompound(compound);
+  shapes.forEach((s) => {
+    builder.Add(compound, s.wrapped);
+  });
+  return compound;
+}
+
+function applyGlue(
+  op: { SetGlue(glue: any): void },
+  optimisation: "none" | "commonFace" | "sameFace"
+): void {
+  const oc = getOC();
+  if (optimisation === "commonFace") {
+    op.SetGlue(oc.BOPAlgo_GlueEnum.BOPAlgo_GlueShift as any);
+  }
+  if (optimisation === "sameFace") {
+    op.SetGlue(oc.BOPAlgo_GlueEnum.BOPAlgo_GlueFull as any);
+  }
+}
+
+/**
+ * Fuses all given shapes in a single boolean operation by grouping them
+ * into two compounds and performing one BRepAlgoAPI_Fuse call.
+ *
+ * This is significantly faster than chaining `.fuse()` calls sequentially
+ * when combining many shapes.
+ *
+ * @category Boolean Operations
+ */
+export function fuseAll(
+  shapes: Shape3D[],
+  {
+    optimisation = "none",
+    simplify = true,
+  }: BooleanOperationOptions = {}
+): Shape3D {
+  if (shapes.length === 0) throw new Error("fuseAll requires at least one shape");
+  if (shapes.length === 1) return shapes[0];
+
+  const oc = getOC();
+  const r = GCWithScope();
+
+  const mid = Math.ceil(shapes.length / 2);
+  const leftCompound = r(buildCompound(shapes.slice(0, mid)));
+  const rightCompound = r(buildCompound(shapes.slice(mid)));
+
+  const progress = r(new oc.Message_ProgressRange_1());
+  const fuseOp = r(
+    new oc.BRepAlgoAPI_Fuse_3(leftCompound, rightCompound, progress)
+  );
+  applyGlue(fuseOp, optimisation);
+  fuseOp.Build(progress);
+  if (simplify) {
+    fuseOp.SimplifyResult(true, true, 1e-3);
+  }
+
+  const newShape = cast(fuseOp.Shape());
+  if (!isShape3D(newShape)) throw new Error("fuseAll did not produce a 3d shape");
+  return newShape;
+}
+
+/**
+ * Cuts all tool shapes from the base shape in a single boolean operation
+ * by grouping the tools into a compound and performing one BRepAlgoAPI_Cut call.
+ *
+ * This is significantly faster than chaining `.cut()` calls sequentially
+ * when cutting many tools from a shape.
+ *
+ * @category Boolean Operations
+ */
+export function cutAll(
+  base: Shape3D,
+  tools: Shape3D[],
+  {
+    optimisation = "none",
+    simplify = true,
+  }: BooleanOperationOptions = {}
+): Shape3D {
+  if (tools.length === 0) return base;
+
+  const oc = getOC();
+  const r = GCWithScope();
+
+  const toolCompound = r(buildCompound(tools));
+
+  const progress = r(new oc.Message_ProgressRange_1());
+  const cutOp = r(
+    new oc.BRepAlgoAPI_Cut_3(base.wrapped, toolCompound, progress)
+  );
+  applyGlue(cutOp, optimisation);
+  cutOp.Build(progress);
+  if (simplify) {
+    cutOp.SimplifyResult(true, true, 1e-3);
+  }
+
+  const newShape = cast(cutOp.Shape());
+  if (!isShape3D(newShape)) throw new Error("cutAll did not produce a 3d shape");
+  return newShape;
+}
+
 export function isShape3D(shape: AnyShape): shape is Shape3D {
   return (
     shape instanceof Shell ||
